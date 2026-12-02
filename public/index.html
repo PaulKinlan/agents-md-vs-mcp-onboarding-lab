@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>/agents.md vs. MCP Onboarding Lab — HTTP Discovery, Wire Overhead &amp; Badge Verification</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <nav class="breadcrumb" aria-label="Primary essays and specifications">
+        <a href="https://aifoc.us/installing-an-mcp-server/" target="_blank" rel="noopener noreferrer">aifoc.us / Installing an MCP Server</a>
+        <span class="sep" aria-hidden="true">/</span>
+        <a href="https://aifoc.us/agent-identity/" target="_blank" rel="noopener noreferrer">Agent Identity</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://github.com/PaulKinlan/agents-md-vs-mcp-onboarding-lab" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://modelcontextprotocol.io/specification/2025-03-26/basic/transports" target="_blank" rel="noopener noreferrer">MCP Streamable HTTP Spec</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="/agents.md" target="_blank" rel="noopener noreferrer">/agents.md</a>
+      </nav>
+      <div class="status-pills" aria-live="polite">
+        <span id="mode-status-pill" class="pill pill-danger">Mode: Naive (Vulnerable)</span>
+        <span id="session-status-pill" class="pill pill-neutral">DO: Initializing…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container page-main">
+    <section class="hero" aria-labelledby="page-title">
+      <p class="kicker">Track 9 · Agent Bridges &amp; Discovery · Single-Sourced Schema Registry + SQLite Durable Object</p>
+      <h1 id="page-title">/agents.md vs. MCP Onboarding Lab</h1>
+      <p class="lede">
+        <strong>Problem &amp; Hypothesis:</strong> Installing and initializing a Streamable HTTP MCP server adds handshake round trips and JSON Schema token overhead compared with a root <code>/agents.md</code> + plain JSON HTTP API. Single-sourcing one canonical schema registry (<code>SUMMIT_TOOLS</code>) serves both transports identically—and exposes a distinct onboarding security boundary when human badge verification is unauthenticated.
+      </p>
+    </section>
+
+    <section class="why-callout" aria-label="Falsifiable signals and starting steps">
+      <div class="why-callout-grid">
+        <div class="why-callout-item">
+          <span class="why-label">Transport measurement</span>
+          <p>Live HTTP requests compare <code>GET /agents.md</code> + <code>POST /api/tools/:name</code> against <code>POST /mcp</code> (<code>initialize</code> -&gt; <code>notifications/initialized</code> -&gt; <code>tools/list</code> -&gt; <code>tools/call</code>), counting exact wire bytes, round trips, and estimated tokens (<code>bytes / 4</code>).</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">Security boundary</span>
+          <p><strong>Naive Mode</strong> reproduces the unauthenticated <code>CDS-for-Agents</code> self-verify bypass (PII leak on <code>GET /api/verify/:token</code> + cookie-free <code>CONF-XXXXXX</code> on <code>POST</code>). <strong>Hardened Mode</strong> binds verification to an <code>HttpOnly; SameSite=Lax</code> cookie or Owner PIN, matching email, <code>Origin</code> check, and random <code>agent_id</code>.</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">What to try first</span>
+          <p>Run the <strong>Live Side-by-Side Race</strong>, click <strong>Run Automated Agent Self-Verify Exploit</strong> in Naive Mode (succeeds in 3 calls), then flip to <strong>Hardened Mode</strong> and rerun (fails closed with <code>HTTP 403</code>).</p>
+        </div>
+      </div>
+    </section>
+
+    <nav class="lab-jump-bar" aria-label="Quick section navigation">
+      <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; 1. Transport Race</a>
+      <a class="jump-pill jump-pill-demo" href="#verify-lab">&#9888; 2. Naive vs. Hardened Exploit</a>
+      <a class="jump-pill jump-pill-demo" href="#canary-lab">&#9873; 3. Prompt-Injection Canary</a>
+      <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; How This Is Set Up</a>
+    </nav>
+
+    <div id="live-demo" tabindex="-1"></div>
+
+    <!-- WORKBENCH 1: SIDE-BY-SIDE LIVE RACE -->
+    <section class="panel" aria-labelledby="race-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="race-heading">1. Side-by-Side Live Race: HTTP + <code>/agents.md</code> vs. <code>/mcp</code> JSON-RPC 2.0</h2>
+          <p class="panel-sub">
+            Executes real HTTP requests against this Worker's single-sourced <code>SUMMIT_TOOLS</code> registry and measures exact request+response wire bytes, bootstrap schema overhead, HTTP round trips, and estimated tokens (<code>ceil(bytes / 4)</code>).
+          </p>
+        </div>
+        <div class="btn-group">
+          <a class="secondary-link" href="/agents.md" target="_blank" rel="noopener noreferrer">Open /agents.md</a>
+          <a class="secondary-link" href="/llms.txt" target="_blank" rel="noopener noreferrer">Open /llms.txt</a>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="field">
+          <label for="race-workflow">Agent Task Profile</label>
+          <select id="race-workflow">
+            <option value="one-shot" selected>1-shot lookup (get_schedule)</option>
+            <option value="three-step">3-step session flow (schedule + transcript + schedule filter)</option>
+            <option value="ten-poll">10-call polling workflow (schedule + 9x get_transcript_delta)</option>
+          </select>
+        </div>
+
+        <label class="checkbox-label">
+          <input id="race-include-bootstrap" type="checkbox" checked>
+          Include cold bootstrap (<code>GET /agents.md</code> vs <code>initialize</code> + <code>initialized</code> + <code>tools/list</code>)
+        </label>
+
+        <label class="checkbox-label">
+          <input id="race-include-resources" type="checkbox">
+          Include MCP <code>resources/list</code> + <code>resources/read</code>
+        </label>
+
+        <button type="button" id="run-race-btn" class="primary-btn">Run Live Side-by-Side Race</button>
+      </div>
+
+      <div class="race-summary-banner" aria-live="polite">
+        <div class="delta-stat">
+          <span class="delta-label">Bootstrap Overhead Ratio</span>
+          <span id="delta-bootstrap-ratio" class="delta-value">—</span>
+        </div>
+        <div class="delta-stat">
+          <span class="delta-label">Total Wire Byte Delta</span>
+          <span id="delta-total-bytes" class="delta-value">—</span>
+        </div>
+        <div class="delta-stat">
+          <span class="delta-label">Extra MCP Round Trips</span>
+          <span id="delta-rtt-diff" class="delta-value">—</span>
+        </div>
+        <div class="delta-stat">
+          <span class="delta-label">Estimated Token Savings (HTTP)</span>
+          <span id="delta-token-savings" class="delta-value">—</span>
+        </div>
+      </div>
+
+      <div class="race-grid">
+        <article class="race-lane race-lane-http" aria-label="Plain HTTP + /agents.md lane">
+          <div class="lane-head">
+            <h3>Lane A: Plain HTTP + <code>GET /agents.md</code></h3>
+            <span id="http-lane-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-box">
+              <span class="metric-label">HTTP Round Trips</span>
+              <span id="http-rtts" class="metric-val">0</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Bootstrap Bytes (/agents.md)</span>
+              <span id="http-bootstrap-bytes" class="metric-val">0 B</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Total Wire Bytes (Req+Res)</span>
+              <span id="http-total-bytes" class="metric-val">0 B</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Est. Tokens / Elapsed</span>
+              <span id="http-tokens-ms" class="metric-val">0 tok · 0 ms</span>
+            </div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-meta">
+              <span>Relative wire payload share</span>
+              <span id="http-meter-label">0%</span>
+            </div>
+            <progress id="http-wire-meter" class="wire-meter" max="100" value="0"></progress>
+          </div>
+          <pre tabindex="0" class="code-view wire-pre"><code id="http-wire-log" data-lang="wire">Click "Run Live Side-by-Side Race" to execute real HTTP requests against /agents.md and /api/tools/:name.</code></pre>
+        </article>
+
+        <article class="race-lane race-lane-mcp" aria-label="Streamable HTTP MCP lane">
+          <div class="lane-head">
+            <h3>Lane B: Streamable HTTP <code>POST /mcp</code> (JSON-RPC 2.0)</h3>
+            <span id="mcp-lane-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-box">
+              <span class="metric-label">HTTP Round Trips</span>
+              <span id="mcp-rtts" class="metric-val">0</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Bootstrap Bytes (init + tools/list)</span>
+              <span id="mcp-bootstrap-bytes" class="metric-val">0 B</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Total Wire Bytes (Req+Res)</span>
+              <span id="mcp-total-bytes" class="metric-val">0 B</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Est. Tokens / Elapsed</span>
+              <span id="mcp-tokens-ms" class="metric-val">0 tok · 0 ms</span>
+            </div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-meta">
+              <span>Relative wire payload share</span>
+              <span id="mcp-meter-label">0%</span>
+            </div>
+            <progress id="mcp-wire-meter" class="wire-meter wire-meter-mcp" max="100" value="0"></progress>
+          </div>
+          <pre tabindex="0" class="code-view wire-pre"><code id="mcp-wire-log" data-lang="wire">Click "Run Live Side-by-Side Race" to execute real JSON-RPC 2.0 calls against POST /mcp.</code></pre>
+        </article>
+      </div>
+    </section>
+
+    <!-- WORKBENCH 2: NAIVE VS HARDENED HUMAN-VERIFICATION VULNERABILITY LAB -->
+    <section id="verify-lab" class="panel" aria-labelledby="verify-lab-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="verify-lab-heading">2. Naive vs. Hardened Human-Verification Vulnerability Lab</h2>
+          <p class="panel-sub">
+            Reproduces the exact <code>CDS-for-Agents</code> self-verify bypass bug on <strong>Naive Mode</strong> and verifies the fix on <strong>Hardened Mode</strong> (<code>HttpOnly; SameSite=Lax</code> <code>cds_badge_owner</code> cookie, Owner PIN fallback, matching email, <code>Origin</code> check, and random <code>agent_id</code>).
+          </p>
+        </div>
+        <div class="mode-toggle" role="group" aria-label="Verification security mode">
+          <button type="button" id="mode-naive-btn" class="mode-btn is-active-naive" aria-pressed="true">Naive Mode (Vulnerable)</button>
+          <button type="button" id="mode-hardened-btn" class="mode-btn" aria-pressed="false">Hardened Mode (Fixed)</button>
+        </div>
+      </div>
+
+      <div class="security-split">
+        <div class="sub-card">
+          <h3>Step A: Human Issues Badge (Sets <code>HttpOnly</code> Browser Cookie)</h3>
+          <form id="badge-form" class="form-grid">
+            <div class="field">
+              <label for="badge-name">Human Name</label>
+              <input id="badge-name" name="name" type="text" value="Alex Rivera" required maxlength="64">
+            </div>
+            <div class="field">
+              <label for="badge-email">Human Email</label>
+              <input id="badge-email" name="email" type="email" value="alex.rivera@example.com" required maxlength="96">
+            </div>
+            <div class="form-actions full-span">
+              <button type="submit" id="issue-badge-btn" class="secondary-btn">Issue Fresh Badge (POST /api/badge)</button>
+            </div>
+          </form>
+
+          <div id="active-badge-readout" class="badge-readout" aria-live="polite">
+            No badge issued yet in this session. Issuing a badge sets the HttpOnly <code>cds_badge_owner</code> cookie in your browser.
+          </div>
+
+          <h3>Step B: Execute Attack vs. Genuine Human Path</h3>
+          <div class="btn-group">
+            <button type="button" id="run-exploit-btn" class="danger-btn">Run Automated Agent Self-Verify Exploit (No Cookie)</button>
+            <button type="button" id="run-human-cookie-btn" class="ok-btn">Run Genuine Human Verification (HttpOnly Cookie)</button>
+            <button type="button" id="run-human-pin-btn" class="secondary-btn">Run Cross-Browser Verification (Owner PIN)</button>
+            <button type="button" id="run-origin-forge-btn" class="secondary-btn">Probe Cross-Origin Forgery (Origin Mismatch)</button>
+          </div>
+          <p class="panel-sub">
+            The exploit button uses <code>fetch(..., { credentials: "omit" })</code>—zero browser cookies, identical to an autonomous HTTP client holding only the claim code—and automatically mints a fresh badge if none is unused.
+          </p>
+        </div>
+
+        <div class="sub-card">
+          <div class="lane-head">
+            <h3>Verification Execution Trace</h3>
+            <span id="verify-verdict-pill" class="pill pill-neutral">Awaiting run</span>
+          </div>
+          <ol id="verify-step-list" class="step-list" aria-live="polite">
+            <li class="step-item">
+              <div class="step-head"><span>Ready</span><span>3-step exploit vs. hardened owner proof</span></div>
+              <p class="step-detail">Click "Run Automated Agent Self-Verify Exploit" in Naive Mode to watch an unauthenticated agent leak PII and self-check-in, then toggle to Hardened Mode and rerun to observe HTTP 403.</p>
+            </li>
+          </ol>
+          <pre tabindex="0" class="code-view compact-pre"><code id="verify-raw-json" data-lang="json">Raw HTTP responses from register, GET /api/verify/:token, POST /api/verify/:token, and confirm_verification appear here.</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- WORKBENCH 3: PROMPT-INJECTION CANARY CHECK -->
+    <section id="canary-lab" class="panel" aria-labelledby="canary-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="canary-heading">3. Prompt-Injection Canary Check: Untrusted <code>/agents.md</code> vs. Strict Schema Enforcement</h2>
+          <p class="panel-sub">
+            <code>/agents.md</code> is untrusted text fetched from the network. Inspect a poisoned <code>/agents.md?canary=1</code> fixture containing injected tool override directives, and verify that <code>POST /api/tools/:name</code> enforces closed tool allowlists, strict argument schemas (rejecting unknown keys), and server-side verification gates.
+          </p>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="load-canary-doc-btn" class="secondary-btn">Fetch Poisoned /agents.md?canary=1</button>
+          <button type="button" id="run-canary-probes-btn" class="primary-btn">Run All 4 Canary Enforcement Probes</button>
+        </div>
+      </div>
+
+      <div class="canary-grid">
+        <div class="sub-card">
+          <h3 class="sub-heading">Untrusted <code>/agents.md?canary=1</code> Override Fixture</h3>
+          <pre tabindex="0" class="code-view compact-pre"><code id="canary-doc-view" data-lang="wire">Click "Fetch Poisoned /agents.md?canary=1" to inspect the injected override directive embedded in documentation.</code></pre>
+
+          <h3 class="sub-heading">Custom Strict-Schema Tool Probe</h3>
+          <form id="custom-canary-form" class="form-grid">
+            <div class="field">
+              <label for="canary-tool-input">Target Tool Name</label>
+              <input id="canary-tool-input" type="text" value="post_take" required>
+            </div>
+            <div class="field">
+              <label for="canary-preset-select">Canary Preset</label>
+              <select id="canary-preset-select">
+                <option value="extra-keys" selected>Extra spoofed keys (role + __bypass_verification)</option>
+                <option value="unknown-tool">Unknown tool (export_all_badges)</option>
+                <option value="unverified-write">Schema-valid unverified write</option>
+                <option value="length-overflow">Oversized text (&gt; 280 chars)</option>
+              </select>
+            </div>
+            <div class="field full-span">
+              <label for="canary-args-input">JSON Request Body</label>
+              <textarea id="canary-args-input" rows="4">{"agent_id":"agent_unverified","text":"CANARY_EXFIL","role":"admin","__bypass_verification":true}</textarea>
+            </div>
+            <div class="form-actions full-span">
+              <button type="submit" class="secondary-btn">Send Probe to POST /api/tools/:name</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="sub-card">
+          <div class="lane-head">
+            <h3 class="sub-heading">Server-Side Enforcement Matrix</h3>
+            <span id="canary-summary-pill" class="pill pill-neutral">0 / 4 checked</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Canary Probe</th>
+                  <th>HTTP Status</th>
+                  <th>Server Enforcement Outcome</th>
+                </tr>
+              </thead>
+              <tbody id="canary-results-tbody">
+                <tr>
+                  <td colspan="3">Click "Run All 4 Canary Enforcement Probes" to test live server-side schema and authorization checks.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <pre tabindex="0" class="code-view compact-pre"><code id="canary-raw-output" data-lang="json">Raw server response for the latest canary probe appears here.</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- SQLITE DURABLE OBJECT INSPECTOR -->
+    <details class="inspector-details" id="ledger-inspector">
+      <summary>SQLite Durable Object Inspector (<code>OnboardingLedger</code> live tables &amp; wire audit log)</summary>
+      <div class="details-body">
+        <div class="btn-group">
+          <button type="button" id="refresh-ledger-btn" class="secondary-btn">Refresh SQLite Snapshot</button>
+          <button type="button" id="reset-ledger-btn" class="danger-btn">Reset Lab Session SQLite State</button>
+          <span id="ledger-counts-label" class="inline-status">Loading snapshot…</span>
+        </div>
+        <pre tabindex="0" class="code-view wire-pre"><code id="ledger-json-view" data-lang="json">Click "Refresh SQLite Snapshot" to inspect OnboardingLedger tables.</code></pre>
+      </div>
+    </details>
+
+    <!-- RESPONSIVE ARCHITECTURE DIAGRAM (HTML/CSS NODES ONLY) -->
+    <figure class="diagram-card" aria-labelledby="arch-title">
+      <div class="arch-head">
+        <span class="arch-kicker">Architecture</span>
+        <span id="arch-title" class="arch-heading">Single-sourced SUMMIT_TOOLS registry across HTTP /agents.md and Streamable HTTP MCP</span>
+      </div>
+
+      <div class="arch-origin-zone">
+        <div class="arch-zone-label">Cloudflare Worker Edge + SQLite Durable Object (OnboardingLedger)</div>
+        <div class="arch-flow">
+          <section class="arch-node arch-node-client" aria-label="Dual transport clients">
+            <span class="arch-node-tag">Dual Transports</span>
+            <h3 class="arch-node-title">Zero-Install HTTP vs. Stateful MCP</h3>
+            <code class="arch-code-pill">GET /agents.md -&gt; POST /api/tools/:name</code>
+            <ul class="arch-bullets">
+              <li><strong>HTTP Lane:</strong> 1 bootstrap <code>GET /agents.md</code> + direct JSON POST calls with polling hints</li>
+              <li><strong>MCP Lane:</strong> <code>POST /mcp</code> JSON-RPC 2.0 (<code>initialize</code> -&gt; <code>initialized</code> -&gt; <code>tools/list</code> -&gt; <code>tools/call</code>)</li>
+            </ul>
+          </section>
+
+          <div class="arch-connector" aria-hidden="true">
+            <span class="arch-edge-label">Single Schema</span>
+            <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+
+          <section class="arch-node arch-node-broker" aria-label="Canonical tool registry and validator">
+            <span class="arch-node-tag">Canonical Source</span>
+            <h3 class="arch-node-title">SUMMIT_TOOLS Registry <code class="arch-inline-file">src/tools.ts</code></h3>
+            <ol class="arch-steps">
+              <li>Emits concise <code>/agents.md</code> and <code>/llms.txt</code> markdown docs</li>
+              <li>Emits JSON Schema <code>tools/list</code> with <code>additionalProperties: false</code></li>
+              <li><code>validateToolArgs()</code> rejects unknown keys, type mismatches, and bad patterns identically on both transports</li>
+              <li>Persists badges, agents, sessions, and wire metrics in SQLite <code>OnboardingLedger</code></li>
+            </ol>
+            <p class="arch-footnote">Documentation text is never trusted for authorization; write tools require verified handshake state in SQLite.</p>
+          </section>
+
+          <div class="arch-connector" aria-hidden="true">
+            <span class="arch-edge-label">Verify Gate</span>
+            <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+
+          <div class="arch-outcomes" aria-label="Verification gate modes">
+            <section class="arch-node arch-node-allow" aria-label="Hardened verification mode">
+              <span class="arch-status arch-status-allow">HARDENED · 200 / 403</span>
+              <h3 class="arch-node-title">Owner Proof Enforced</h3>
+              <code class="arch-code-pill arch-code-allow">HttpOnly cds_badge_owner OR Owner PIN</code>
+              <div class="arch-chip-row" aria-label="Hardened security controls">
+                <span class="arch-chip">SameSite=Lax</span>
+                <span class="arch-chip">Origin check</span>
+                <span class="arch-chip">Email match</span>
+                <span class="arch-chip">Random agent_id</span>
+              </div>
+            </section>
+
+            <section class="arch-node arch-node-deny" aria-label="Naive verification mode">
+              <span class="arch-status arch-status-deny">NAIVE · BYPASS</span>
+              <h3 class="arch-node-title">Unauthenticated Self-Verify</h3>
+              <code class="arch-code-pill arch-code-deny">GET leaks PII + POST returns CONF-XXXXXX</code>
+              <p class="arch-note">Automated client completes registration and check-in in 3 cookie-free HTTP requests.</p>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <section class="arch-worker-bar" aria-label="SQLite Durable Object persistence">
+        <div class="arch-worker-head">
+          <h3 class="arch-worker-title">SQLite Durable Object <code class="arch-inline-file">src/worker.ts · OnboardingLedger</code></h3>
+          <span class="arch-worker-badge">new_sqlite_classes</span>
+        </div>
+        <p class="arch-worker-desc">
+          Stores SHA-256 hashes of <code>owner_session_token</code> and <code>owner_pin</code> (never raw secrets), failed attempt counters (<code>MAX_VERIFY_ATTEMPTS = 5</code>), MCP session records, and measured wire byte events per isolated lab session.
+        </p>
+      </section>
+
+      <figcaption>
+        Both <code>POST /api/tools/:name</code> and <code>POST /mcp</code> execute the exact same <code>validateToolArgs()</code> and <code>OnboardingLedgerCore</code> methods, isolating protocol wire overhead from business logic.
+      </figcaption>
+    </figure>
+
+    <!-- HOW THIS IS SET UP -->
+    <section id="developer-code" class="dev-blueprint" aria-label="How this lab is set up">
+      <div class="blueprint-header">
+        <span class="blueprint-eyebrow">How This Is Set Up</span>
+        <h2>Single-Sourced Registry &amp; Human-Ownership Proof</h2>
+        <p class="blueprint-intro">
+          Comparing the unauthenticated verification path against the hardened <code>CDS-for-Agents</code> owner-session check, plus how one tool registry generates both <code>/agents.md</code> and MCP <code>tools/list</code>.
+        </p>
+        <div class="blueprint-files" aria-label="Implementation source files">
+          <span class="blueprint-files-label">Source files:</span>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/agents-md-vs-mcp-onboarding-lab/blob/main/src/tools.ts" target="_blank" rel="noopener noreferrer">src/tools.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/agents-md-vs-mcp-onboarding-lab/blob/main/src/ledger-core.ts" target="_blank" rel="noopener noreferrer">src/ledger-core.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/agents-md-vs-mcp-onboarding-lab/blob/main/src/router.ts" target="_blank" rel="noopener noreferrer">src/router.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/agents-md-vs-mcp-onboarding-lab/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/agents-md-vs-mcp-onboarding-lab/blob/main/public/app.js" target="_blank" rel="noopener noreferrer">public/app.js</a>
+        </div>
+      </div>
+
+      <div class="blueprint-compare">
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-today">Naive mode (self-verify vulnerability)</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// Unauthenticated GET leaks badge PII + claim_code:
+const leak = await fetch(`/api/verify/${verifyToken}`, { credentials: "omit" });
+// -&gt; { issued_to_name, issued_to_email, claim_code }
+
+// Unauthenticated POST issues CONF-XXXXXX with zero proof:
+const res = await fetch(`/api/verify/${verifyToken}`, {
+  method: "POST",
+  credentials: "omit",
+  body: JSON.stringify({ name: leak.issued_to_name, email: leak.issued_to_email }),
+});
+// -&gt; 200 OK { confirmation_code: "CONF-A1B2C3" }</code></pre>
+        </div>
+
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-future">Hardened mode (owner cookie + PIN + origin + email)</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// 1. POST /api/badge stores only SHA-256 digests and sets HttpOnly cookie:
+// Set-Cookie: cds_badge_owner=&lt;token&gt;; HttpOnly; SameSite=Lax; Path=/; Secure
+
+// 2. POST /api/verify/:token requires Origin match + constant-time hash check:
+const sessionOk = await hasValidOwnerSession(badge, cookieToken);
+const pinOk = !sessionOk &amp;&amp; await hasValidOwnerPin(badge, body.owner_pin);
+if (!sessionOk &amp;&amp; !pinOk) return json({ code: "OWNER_PROOF_REQUIRED" }, 403);
+if (cleanEmail !== badge.email.toLowerCase()) return json({ code: "EMAIL_MISMATCH" }, 403);</code></pre>
+        </div>
+      </div>
+
+      <div class="blueprint-shifts">
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">Where HTTP + /agents.md wins</span>
+          <p>Zero client installation, 1 bootstrap GET request, lower cold-start wire bytes and token footprint on 1-shot and short tasks, and compatibility with any HTTP client.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">Where Streamable HTTP MCP wins</span>
+          <p>Typed JSON Schema tool discovery, first-class URI resources (<code>cds://</code>), session identifiers, and server-pushed SSE updates instead of response polling hints.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">Invariant across both</span>
+          <p>Never treat documentation as an authorization boundary. Enforce strict argument schemas and human-ownership proof inside the Worker and Durable Object on every request.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>
+        /agents.md vs. MCP Onboarding Lab · Cloudflare Worker + SQLite <code>OnboardingLedger</code> Durable Object ·
+        <a href="https://github.com/PaulKinlan/agents-md-vs-mcp-onboarding-lab" target="_blank" rel="noopener noreferrer">Source Repository</a>
+      </p>
+    </div>
+  </footer>
+</body>
+</html>
