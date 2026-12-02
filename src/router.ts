@@ -20,11 +20,12 @@ export const MCP_PROTOCOL_VERSION = "2025-03-26";
 
 export const CSP_HEADER = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' https://llmchannel.dev",
   "style-src 'self' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data:",
-  "connect-src 'self'",
+  "frame-src 'self' https://llmchannel.dev",
+  "connect-src 'self' http://localhost:11434 http://127.0.0.1:11434",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

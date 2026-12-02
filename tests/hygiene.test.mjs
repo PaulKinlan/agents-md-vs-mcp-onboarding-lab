@@ -133,7 +133,7 @@ describe("CSP, Wrangler config, CSS/SVG, DOM safety, and tone hygiene", () => {
 
     assert.match(css, /--paper:\s*#1c1a17/);
     assert.match(css, /container:\s*arch-diagram\s*\/\s*inline-size/);
-    assert.match(css, /@container\s+arch-diagram\s*\(min-width:\s*880px\)/);
+    assert.match(css, /@container\s+arch-diagram\s*\(min-width:\s*960px\)/);
     assert.match(css, /\[data-embed="1"\]/);
 
     assert.equal(/<text\b/i.test(html), false, "HTML must not contain <text> inside <svg>");
@@ -158,6 +158,7 @@ describe("CSP, Wrangler config, CSS/SVG, DOM safety, and tone hygiene", () => {
       "public/app.js",
       "public/verify.js",
       "public/lib/syntax-highlight.js",
+      "public/lib/llm-eval-runner.js",
     ];
     const forbidden = [
       /\binnerHTML\b/,
@@ -190,6 +191,7 @@ describe("CSP, Wrangler config, CSS/SVG, DOM safety, and tone hygiene", () => {
       "public/index.html",
       "public/app.js",
       "public/verify.js",
+      "public/lib/llm-eval-runner.js",
       "src/tools.ts",
       "src/ledger-core.ts",
       "src/router.ts",

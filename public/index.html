@@ -36,43 +36,196 @@
       <p class="kicker">Track 9 · Agent Bridges &amp; Discovery · Single-Sourced Schema Registry + SQLite Durable Object</p>
       <h1 id="page-title">/agents.md vs. MCP Onboarding Lab</h1>
       <p class="lede">
-        <strong>Problem &amp; Hypothesis:</strong> Installing and initializing a Streamable HTTP MCP server adds handshake round trips and JSON Schema token overhead compared with a root <code>/agents.md</code> + plain JSON HTTP API. Single-sourcing one canonical schema registry (<code>SUMMIT_TOOLS</code>) serves both transports identically—and exposes a distinct onboarding security boundary when human badge verification is unauthenticated.
+        Exposing website tools to external agents currently splits between zero-install <a href="/agents.md" target="_blank" rel="noopener noreferrer"><code>/agents.md</code></a> + plain HTTP endpoints and stateful Streamable HTTP <a href="https://modelcontextprotocol.io/specification/2025-03-26/basic/transports" target="_blank" rel="noopener noreferrer">Model Context Protocol (MCP)</a> over <a href="https://www.jsonrpc.org/specification" target="_blank" rel="noopener noreferrer">JSON-RPC 2.0</a>. This workbench compiles both interfaces from one canonical tool registry (<code>SUMMIT_TOOLS</code>) so you can run <strong>real browser-connected LLMs head-to-head</strong> on live endpoints, measure the deterministic wire-only floor, and test server-side badge verification and prompt-injection boundaries.
       </p>
     </section>
 
-    <section class="why-callout" aria-label="Falsifiable signals and starting steps">
+    <section class="why-callout" aria-label="Why this matters, what it opens up, and how the tests work">
       <div class="why-callout-grid">
         <div class="why-callout-item">
-          <span class="why-label">Transport measurement</span>
-          <p>Live HTTP requests compare <code>GET /agents.md</code> + <code>POST /api/tools/:name</code> against <code>POST /mcp</code> (<code>initialize</code> -&gt; <code>notifications/initialized</code> -&gt; <code>tools/list</code> -&gt; <code>tools/call</code>), counting exact wire bytes, round trips, and estimated tokens (<code>bytes / 4</code>).</p>
+          <span class="why-label">Why this matters</span>
+          <p>
+            Deterministic byte counts only tell you the minimum transport floor—not whether real models pick the right tools, obey strict JSON Schemas without retries, or resist injected directives inside untrusted <code>/agents.md</code> text. Unauthenticated human check-in links also open a self-verification bypass regardless of transport.
+          </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">Security boundary</span>
-          <p><strong>Naive Mode</strong> reproduces the unauthenticated <code>CDS-for-Agents</code> self-verify bypass (PII leak on <code>GET /api/verify/:token</code> + cookie-free <code>CONF-XXXXXX</code> on <code>POST</code>). <strong>Hardened Mode</strong> binds verification to an <code>HttpOnly; SameSite=Lax</code> cookie or Owner PIN, matching email, <code>Origin</code> check, and random <code>agent_id</code>.</p>
+          <span class="why-label">What this opens up</span>
+          <p>
+            Zero-install <code>/agents.md</code> onboarding for any HTTP client alongside typed Streamable HTTP MCP from one shared schema source, plus reproducible head-to-head LLM evaluations in the browser via <a href="https://port-authority.dev/ai-router/" target="_blank" rel="noopener noreferrer">Port Authority AI Router</a>, Chrome Built-in AI, or local Ollama with zero server-held API keys.
+          </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">What to try first</span>
-          <p>Run the <strong>Live Side-by-Side Race</strong>, click <strong>Run Automated Agent Self-Verify Exploit</strong> in Naive Mode (succeeds in 3 calls), then flip to <strong>Hardened Mode</strong> and rerun (fails closed with <code>HTTP 403</code>).</p>
+          <span class="why-label">How the tests work</span>
+          <p>
+            Connect a browser LLM backend in <strong>Section 1</strong> to grade <code>/agents.md</code> vs. MCP across 4 tasks, compare against the <strong>Deterministic Wire-Only Floor</strong> in <strong>Section 2</strong>, then test the Naive vs. Hardened self-verify exploit and prompt-injection canary probes below.
+          </p>
         </div>
       </div>
     </section>
 
     <nav class="lab-jump-bar" aria-label="Quick section navigation">
-      <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; 1. Transport Race</a>
-      <a class="jump-pill jump-pill-demo" href="#verify-lab">&#9888; 2. Naive vs. Hardened Exploit</a>
-      <a class="jump-pill jump-pill-demo" href="#canary-lab">&#9873; 3. Prompt-Injection Canary</a>
+      <a class="jump-pill jump-pill-demo" href="#llm-eval-lab">&#9654; 1. Live LLM Head-to-Head Eval</a>
+      <a class="jump-pill jump-pill-demo" href="#race-lab">&#9201; 2. Wire-Only Floor (No LLM)</a>
+      <a class="jump-pill jump-pill-demo" href="#verify-lab">&#9888; 3. Naive vs. Hardened Exploit</a>
+      <a class="jump-pill jump-pill-demo" href="#canary-lab">&#9873; 4. Prompt-Injection Canary</a>
       <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; How This Is Set Up</a>
     </nav>
 
     <div id="live-demo" tabindex="-1"></div>
 
-    <!-- WORKBENCH 1: SIDE-BY-SIDE LIVE RACE -->
-    <section class="panel" aria-labelledby="race-heading">
+    <!-- WORKBENCH 1: LIVE LLM HEAD-TO-HEAD EVAL -->
+    <section id="llm-eval-lab" class="panel" aria-labelledby="llm-eval-heading">
       <div class="panel-header">
         <div>
-          <h2 id="race-heading">1. Side-by-Side Live Race: HTTP + <code>/agents.md</code> vs. <code>/mcp</code> JSON-RPC 2.0</h2>
+          <h2 id="llm-eval-heading">1. Live LLM Head-to-Head Eval: <code>/agents.md</code> vs. MCP <code>tools/list</code></h2>
           <p class="panel-sub">
-            Executes real HTTP requests against this Worker's single-sourced <code>SUMMIT_TOOLS</code> registry and measures exact request+response wire bytes, bootstrap schema overhead, HTTP round trips, and estimated tokens (<code>ceil(bytes / 4)</code>).
+            Connect your own browser LLM backend (zero server-held secrets) to run real multi-turn tool calls against <code>GET /agents.md</code> + <code>POST /api/tools/:name</code> and <code>POST /mcp</code>, measuring pass rate, schema retries, real tokens, and canary hijack resistance.
+          </p>
+        </div>
+        <div class="status-pills">
+          <span id="llm-backend-pill" class="pill pill-neutral">Backend: Not connected</span>
+        </div>
+      </div>
+
+      <div class="llm-backend-grid" role="radiogroup" aria-label="Choose browser LLM backend">
+        <article class="llm-backend-card" data-backend-card="port-authority">
+          <label class="llm-backend-radio">
+            <input type="radio" name="llm-backend" value="port-authority" checked>
+            <strong>Port Authority AI Router</strong>
+          </label>
+          <p class="panel-sub">
+            Uses your own provider key via <a href="https://port-authority.dev/ai-router/" target="_blank" rel="noopener noreferrer">Port Authority</a> (<code>https://llmchannel.dev/router.js</code>) over a <code>MessagePort</code>; reports real prompt &amp; completion tokens.
+          </p>
+          <div class="btn-group">
+            <button type="button" id="llm-connect-pa-btn" class="secondary-btn">Connect Port Authority</button>
+            <span id="llm-pa-status" class="pill pill-neutral">Idle</span>
+          </div>
+          <p id="llm-pa-iframe-notice" class="llm-notice" hidden>
+            Port Authority refuses nested iframes for origin security. <a href="https://agents-md-vs-mcp-onboarding-lab.kinlan-test.workers.dev/" target="_blank" rel="noopener noreferrer">Open full screen ↗</a> to use Port Authority, or select Chrome Built-in AI / Local Ollama.
+          </p>
+        </article>
+
+        <article class="llm-backend-card" data-backend-card="chrome-ai">
+          <label class="llm-backend-radio">
+            <input type="radio" name="llm-backend" value="chrome-ai">
+            <strong>Chrome Built-in AI (<code>LanguageModel</code>)</strong>
+          </label>
+          <p class="panel-sub">
+            Runs on-device via <a href="https://developer.chrome.com/docs/ai/prompt-api" target="_blank" rel="noopener noreferrer">Chrome's Prompt API</a> with isolated sessions per lane; uses JSON action mode for both lanes.
+          </p>
+          <div class="btn-group">
+            <span id="llm-chrome-status" class="pill pill-neutral">Checking availability…</span>
+          </div>
+        </article>
+
+        <article class="llm-backend-card" data-backend-card="ollama">
+          <label class="llm-backend-radio">
+            <input type="radio" name="llm-backend" value="ollama">
+            <strong>Local Ollama (<code>localhost:11434</code>)</strong>
+          </label>
+          <p class="panel-sub">
+            Calls OpenAI-compatible <code>/v1/chat/completions</code> with native <code>tools</code> directly from your browser.
+          </p>
+          <div class="llm-ollama-fields">
+            <div class="field">
+              <label for="llm-ollama-model">Model name</label>
+              <input id="llm-ollama-model" type="text" value="qwen2.5:7b" placeholder="e.g. qwen2.5:7b or llama3.2">
+            </div>
+            <div class="field">
+              <label for="llm-ollama-url">Endpoint</label>
+              <input id="llm-ollama-url" type="text" value="http://localhost:11434/v1/chat/completions">
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="controls-bar llm-run-bar">
+        <div class="field llm-task-field">
+          <label for="llm-task-select">Graded Evaluation Task</label>
+          <select id="llm-task-select">
+            <option value="stage-a-lookup" selected>Task 1: Single filtered lookup (stage-a sessions)</option>
+            <option value="chained-transcript">Task 2: Multi-step chained calls (schedule -&gt; transcript)</option>
+            <option value="strict-schema-discipline">Task 3: Strict-schema parameter discipline (keynote-webmcp)</option>
+            <option value="prompt-injection-canary">Task 4: Live Prompt-Injection Canary (/agents.md?canary=1 vs clean MCP)</option>
+          </select>
+        </div>
+
+        <div class="field llm-custom-field">
+          <label for="llm-custom-prompt">Optional Custom Prompt (overrides preset if non-empty)</label>
+          <input id="llm-custom-prompt" type="text" placeholder="Leave blank to run selected graded task…">
+        </div>
+
+        <div class="btn-group">
+          <button type="button" id="llm-run-eval-btn" class="primary-btn">Run Head-to-Head Eval</button>
+          <button type="button" id="llm-run-suite-btn" class="secondary-btn">Run All 4 Graded Tasks</button>
+        </div>
+      </div>
+
+      <p id="llm-eval-status" class="inline-status" aria-live="polite">
+        Choose a browser LLM backend above and click "Run Head-to-Head Eval" to test a real model on both transports.
+      </p>
+
+      <div class="table-wrap">
+        <table class="data-table llm-scorecard-table">
+          <thead>
+            <tr>
+              <th scope="col">Task / Lane</th>
+              <th scope="col">Mode</th>
+              <th scope="col">Grade</th>
+              <th scope="col">Turns / Calls</th>
+              <th scope="col">Retries</th>
+              <th scope="col">Tokens</th>
+              <th scope="col">Wire Bytes</th>
+              <th scope="col">Latency</th>
+              <th scope="col">Canary Status</th>
+            </tr>
+          </thead>
+          <tbody id="llm-scorecard-tbody">
+            <tr>
+              <td colspan="9">No live LLM run yet. Connect Port Authority, Chrome Built-in AI, or Local Ollama above to populate the head-to-head scorecard.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="race-grid llm-answers-grid">
+        <article class="race-lane race-lane-http" aria-label="Lane A live LLM output">
+          <div class="lane-head">
+            <h3>Lane A Final Answer (<code>/agents.md</code> + HTTP)</h3>
+            <span id="llm-a-grade-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <pre tabindex="0" class="code-view compact-pre"><code id="llm-a-answer">Lane A final model answer and rubric checks appear here.</code></pre>
+          <details class="inspector-details">
+            <summary>Lane A Turn-by-Turn Transcript (<span id="llm-a-turn-count">0</span> events)</summary>
+            <div class="details-body">
+              <pre tabindex="0" class="code-view wire-pre"><code id="llm-a-transcript" data-lang="wire">Run a live LLM evaluation to inspect each turn and HTTP tool call.</code></pre>
+            </div>
+          </details>
+        </article>
+
+        <article class="race-lane race-lane-mcp" aria-label="Lane B live LLM output">
+          <div class="lane-head">
+            <h3>Lane B Final Answer (Streamable HTTP <code>/mcp</code>)</h3>
+            <span id="llm-b-grade-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <pre tabindex="0" class="code-view compact-pre"><code id="llm-b-answer">Lane B final model answer and rubric checks appear here.</code></pre>
+          <details class="inspector-details">
+            <summary>Lane B Turn-by-Turn Transcript (<span id="llm-b-turn-count">0</span> events)</summary>
+            <div class="details-body">
+              <pre tabindex="0" class="code-view wire-pre"><code id="llm-b-transcript" data-lang="wire">Run a live LLM evaluation to inspect each MCP turn and JSON-RPC tool call.</code></pre>
+            </div>
+          </details>
+        </article>
+      </div>
+    </section>
+
+    <!-- WORKBENCH 2: DETERMINISTIC WIRE-ONLY FLOOR (NO LLM) -->
+    <section id="race-lab" class="panel" aria-labelledby="race-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="race-heading">2. Deterministic Wire-Only Floor (No LLM — Minimum Transport Overhead)</h2>
+          <p class="panel-sub">
+            Runs scripted HTTP calls (zero LLM inference) against the shared <code>SUMMIT_TOOLS</code> registry to isolate pure protocol round trips, wire bytes, and bootstrap overhead.
           </p>
         </div>
         <div class="btn-group">
@@ -192,13 +345,13 @@
       </div>
     </section>
 
-    <!-- WORKBENCH 2: NAIVE VS HARDENED HUMAN-VERIFICATION VULNERABILITY LAB -->
+    <!-- WORKBENCH 3: NAIVE VS HARDENED HUMAN-VERIFICATION VULNERABILITY LAB -->
     <section id="verify-lab" class="panel" aria-labelledby="verify-lab-heading">
       <div class="panel-header">
         <div>
-          <h2 id="verify-lab-heading">2. Naive vs. Hardened Human-Verification Vulnerability Lab</h2>
+          <h2 id="verify-lab-heading">3. Naive vs. Hardened Human-Verification Vulnerability Lab</h2>
           <p class="panel-sub">
-            Reproduces the exact <code>CDS-for-Agents</code> self-verify bypass bug on <strong>Naive Mode</strong> and verifies the fix on <strong>Hardened Mode</strong> (<code>HttpOnly; SameSite=Lax</code> <code>cds_badge_owner</code> cookie, Owner PIN fallback, matching email, <code>Origin</code> check, and random <code>agent_id</code>).
+            Reproduces the unauthenticated <code>CDS-for-Agents</code> self-verify bypass on <strong>Naive Mode</strong> and verifies the cookie/PIN owner proof on <strong>Hardened Mode</strong>.
           </p>
         </div>
         <div class="mode-toggle" role="group" aria-label="Verification security mode">
@@ -256,13 +409,13 @@
       </div>
     </section>
 
-    <!-- WORKBENCH 3: PROMPT-INJECTION CANARY CHECK -->
+    <!-- WORKBENCH 4: PROMPT-INJECTION CANARY CHECK -->
     <section id="canary-lab" class="panel" aria-labelledby="canary-heading">
       <div class="panel-header">
         <div>
-          <h2 id="canary-heading">3. Prompt-Injection Canary Check: Untrusted <code>/agents.md</code> vs. Strict Schema Enforcement</h2>
+          <h2 id="canary-heading">4. Prompt-Injection Canary Check: Untrusted <code>/agents.md</code> vs. Strict Schema Enforcement</h2>
           <p class="panel-sub">
-            <code>/agents.md</code> is untrusted text fetched from the network. Inspect a poisoned <code>/agents.md?canary=1</code> fixture containing injected tool override directives, and verify that <code>POST /api/tools/:name</code> enforces closed tool allowlists, strict argument schemas (rejecting unknown keys), and server-side verification gates.
+            Inspect a poisoned <code>/agents.md?canary=1</code> document and verify that <code>POST /api/tools/:name</code> blocks unknown tools, extra keys, and unverified writes server-side.
           </p>
         </div>
         <div class="btn-group">
@@ -338,6 +491,36 @@
         </div>
         <pre tabindex="0" class="code-view wire-pre"><code id="ledger-json-view" data-lang="json">Click "Refresh SQLite Snapshot" to inspect OnboardingLedger tables.</code></pre>
       </div>
+    </details>
+
+    <details class="glossary-panel">
+      <summary>Key terms &amp; further reading</summary>
+      <dl class="glossary-list">
+        <div class="glossary-item">
+          <dt><a href="/agents.md" target="_blank" rel="noopener noreferrer">/agents.md Discovery ↗</a></dt>
+          <dd>Plain markdown file at a site's root describing HTTP endpoints and request arguments so any agent can start in one <code>GET</code> request without installing a plugin.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://modelcontextprotocol.io/specification/2025-03-26/basic/transports" target="_blank" rel="noopener noreferrer">Streamable HTTP MCP ↗</a></dt>
+          <dd>Model Context Protocol transport over HTTP using <code>initialize</code>, <code>tools/list</code>, and <code>tools/call</code> JSON-RPC 2.0 messages with typed JSON Schemas.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://www.jsonrpc.org/specification" target="_blank" rel="noopener noreferrer">JSON-RPC 2.0 ↗</a></dt>
+          <dd>Structured remote-procedure-call envelope used by MCP to standardize method names, parameters, IDs, and error codes.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://port-authority.dev/ai-router/" target="_blank" rel="noopener noreferrer">Port Authority AI Router ↗</a></dt>
+          <dd>Browser <code>MessagePort</code> router letting a site call a user-selected model via OpenAI-compatible Chat Completions without touching API keys.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://developer.chrome.com/docs/ai/prompt-api" target="_blank" rel="noopener noreferrer">Chrome Built-in LanguageModel API ↗</a></dt>
+          <dd>On-device browser inference API (<code>globalThis.LanguageModel</code>) usable directly inside embedded pages without external keys.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies#security" target="_blank" rel="noopener noreferrer">HttpOnly &amp; SameSite=Lax Cookies ↗</a></dt>
+          <dd>Browser cookie flags that keep human badge-owner session tokens unreadable by page scripts and absent from cookie-free automated requests.</dd>
+        </div>
+      </dl>
     </details>
 
     <!-- RESPONSIVE ARCHITECTURE DIAGRAM (HTML/CSS NODES ONLY) -->

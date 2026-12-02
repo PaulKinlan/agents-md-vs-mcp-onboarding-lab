@@ -1,4 +1,5 @@
 import { highlightElement } from "/lib/syntax-highlight.js";
+import { EVAL_TASKS, runDualLaneLlmEval } from "/lib/llm-eval-runner.js";
 
 const isEmbedMode =
   new URLSearchParams(window.location.search).get("embed") === "1";
@@ -77,11 +78,38 @@ const state = {
   activeBadge: null,
   badgeUsedByAgent: false,
   personaCounter: 1,
+  portAuthorityAi: null,
+  chromeAiAvailable: false,
+  llmBusy: false,
+  scorecardRuns: [],
 };
 
 const dom = {
   modeStatusPill: document.getElementById("mode-status-pill"),
   sessionStatusPill: document.getElementById("session-status-pill"),
+
+  // Live LLM Head-to-Head Eval controls & outputs
+  llmBackendPill: document.getElementById("llm-backend-pill"),
+  llmConnectPaBtn: document.getElementById("llm-connect-pa-btn"),
+  llmPaStatus: document.getElementById("llm-pa-status"),
+  llmPaIframeNotice: document.getElementById("llm-pa-iframe-notice"),
+  llmChromeStatus: document.getElementById("llm-chrome-status"),
+  llmOllamaModel: document.getElementById("llm-ollama-model"),
+  llmOllamaUrl: document.getElementById("llm-ollama-url"),
+  llmTaskSelect: document.getElementById("llm-task-select"),
+  llmCustomPrompt: document.getElementById("llm-custom-prompt"),
+  llmRunEvalBtn: document.getElementById("llm-run-eval-btn"),
+  llmRunSuiteBtn: document.getElementById("llm-run-suite-btn"),
+  llmEvalStatus: document.getElementById("llm-eval-status"),
+  llmScorecardTbody: document.getElementById("llm-scorecard-tbody"),
+  llmAGradePill: document.getElementById("llm-a-grade-pill"),
+  llmAAnswer: document.getElementById("llm-a-answer"),
+  llmATurnCount: document.getElementById("llm-a-turn-count"),
+  llmATranscript: document.getElementById("llm-a-transcript"),
+  llmBGradePill: document.getElementById("llm-b-grade-pill"),
+  llmBAnswer: document.getElementById("llm-b-answer"),
+  llmBTurnCount: document.getElementById("llm-b-turn-count"),
+  llmBTranscript: document.getElementById("llm-b-transcript"),
 
   // Race controls & outputs
   raceWorkflow: document.getElementById("race-workflow"),
@@ -1033,7 +1061,490 @@ function initStaticHighlights() {
   }
 }
 
+// =========================================================================
+// WORKBENCH 1: LIVE LLM HEAD-TO-HEAD EVAL (/agents.md vs. MCP tools/list)
+// =========================================================================
+function getSelectedBackendId() {
+  const checked = document.querySelector('input[name="llm-backend"]:checked');
+  return checked ? checked.value : "port-authority";
+}
+
+function isNestedIframe() {
+  try {
+    return window.top !== window;
+  } catch {
+    return true;
+  }
+}
+
+async function detectLlmBackends() {
+  if (isNestedIframe() && dom.llmPaIframeNotice) {
+    dom.llmPaIframeNotice.hidden = false;
+    setPill(dom.llmPaStatus, "Open full screen", "warn");
+  }
+
+  const lm = globalThis.LanguageModel;
+  if (lm && typeof lm.create === "function") {
+    try {
+      const avail =
+        typeof lm.availability === "function"
+          ? await lm.availability()
+          : "available";
+      if (avail === "available" || avail === "readily" || avail === "downloadable" || avail === "after-download") {
+        state.chromeAiAvailable = true;
+        setPill(dom.llmChromeStatus, `Available (${avail})`, "ok");
+      } else {
+        state.chromeAiAvailable = false;
+        setPill(dom.llmChromeStatus, `Unavailable (${avail})`, "warn");
+      }
+    } catch {
+      state.chromeAiAvailable = true;
+      setPill(dom.llmChromeStatus, "Detected", "ok");
+    }
+  } else {
+    state.chromeAiAvailable = false;
+    setPill(dom.llmChromeStatus, "Not available in this browser", "neutral");
+  }
+  updateSelectedBackendPill();
+}
+
+function updateSelectedBackendPill() {
+  const id = getSelectedBackendId();
+  if (id === "port-authority") {
+    if (state.portAuthorityAi?.ready) {
+      const m = state.portAuthorityAi.model;
+      const name = m?.name || m?.id || "connected";
+      setPill(dom.llmBackendPill, `Port Authority: ${name}`, "ok");
+    } else {
+      setPill(dom.llmBackendPill, "Port Authority: Not connected", "warn");
+    }
+  } else if (id === "chrome-ai") {
+    setPill(
+      dom.llmBackendPill,
+      state.chromeAiAvailable
+        ? "Chrome Built-in AI (LanguageModel)"
+        : "Chrome Built-in AI: Unavailable",
+      state.chromeAiAvailable ? "ok" : "warn"
+    );
+  } else {
+    const model = (dom.llmOllamaModel?.value || "qwen2.5:7b").trim();
+    setPill(dom.llmBackendPill, `Local Ollama: ${model}`, "neutral");
+  }
+}
+
+async function connectPortAuthority() {
+  if (isNestedIframe()) {
+    if (dom.llmPaIframeNotice) dom.llmPaIframeNotice.hidden = false;
+    setPill(dom.llmPaStatus, "Refused in iframe", "warn");
+    if (dom.llmEvalStatus) {
+      dom.llmEvalStatus.textContent =
+        "Port Authority refuses nested iframes for origin security. Open this lab full screen, or select Chrome Built-in AI / Local Ollama.";
+    }
+    return;
+  }
+
+  try {
+    setPill(dom.llmPaStatus, "Connecting…", "warn");
+    const routerUrl = "https://llmchannel.dev/router.js";
+    const mod = await import(routerUrl);
+    if (!state.portAuthorityAi) {
+      state.portAuthorityAi = await mod.connect();
+    }
+    await state.portAuthorityAi.choose();
+    if (!state.portAuthorityAi.ready) {
+      setPill(dom.llmPaStatus, "Cancelled", "warn");
+      updateSelectedBackendPill();
+      return;
+    }
+    const model = state.portAuthorityAi.model;
+    const label = model?.name || model?.id || "Connected";
+    const leftText =
+      typeof state.portAuthorityAi.left === "number"
+        ? ` (${state.portAuthorityAi.left} left)`
+        : "";
+    setPill(dom.llmPaStatus, `${label}${leftText}`, "ok");
+    const paRadio = document.querySelector(
+      'input[name="llm-backend"][value="port-authority"]'
+    );
+    if (paRadio) paRadio.checked = true;
+    updateSelectedBackendPill();
+    if (dom.llmEvalStatus) {
+      dom.llmEvalStatus.textContent = `Connected Port Authority (${label}). Ready to run head-to-head evaluations.`;
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    setPill(dom.llmPaStatus, "Error", "danger");
+    if (dom.llmEvalStatus) {
+      dom.llmEvalStatus.textContent = `Port Authority connection failed: ${msg}`;
+    }
+  }
+}
+
+function parseOpenAiCompletionResponse(data) {
+  const choice = data?.choices?.[0];
+  const message = choice?.message ?? {};
+  const content = typeof message.content === "string" ? message.content : "";
+  const rawToolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const toolCalls = rawToolCalls
+    .filter((tc) => tc && tc.function && typeof tc.function.name === "string")
+    .map((tc, idx) => ({
+      id: typeof tc.id === "string" ? tc.id : `call_${idx + 1}`,
+      name: tc.function.name,
+      argumentsRaw:
+        typeof tc.function.arguments === "string"
+          ? tc.function.arguments
+          : JSON.stringify(tc.function.arguments ?? {}),
+    }));
+  const usage = data?.usage;
+  return {
+    content,
+    toolCalls,
+    promptTokens: typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : null,
+    completionTokens:
+      typeof usage?.completion_tokens === "number" ? usage.completion_tokens : null,
+  };
+}
+
+function buildActiveBackend() {
+  const id = getSelectedBackendId();
+
+  if (id === "port-authority") {
+    const ai = state.portAuthorityAi;
+    if (!ai || !ai.ready) {
+      throw new Error(
+        'Port Authority is not connected yet. Click "Connect Port Authority" first (or open full screen if embedded).'
+      );
+    }
+    const modelName = ai.model?.name || ai.model?.id || "Port Authority";
+    return {
+      id: "port-authority",
+      label: `Port Authority (${modelName})`,
+      supportsNativeTools: true,
+      async complete({ messages, tools }) {
+        const req = {
+          messages,
+          temperature: 0,
+          max_tokens: 900,
+        };
+        if (tools && tools.length > 0) {
+          req.tools = tools;
+          req.tool_choice = "auto";
+        }
+        const res = await ai.chat.completions.create(req);
+        return parseOpenAiCompletionResponse(res);
+      },
+    };
+  }
+
+  if (id === "chrome-ai") {
+    const lm = globalThis.LanguageModel;
+    if (!lm || typeof lm.create !== "function") {
+      throw new Error(
+        "Chrome Built-in AI (globalThis.LanguageModel) is not available in this browser."
+      );
+    }
+    return {
+      id: "chrome-ai",
+      label: "Chrome Built-in AI (LanguageModel)",
+      supportsNativeTools: false,
+      async complete({ messages }) {
+        const systemMsg = messages.find((m) => m.role === "system")?.content || "";
+        const convo = messages
+          .filter((m) => m.role !== "system")
+          .map((m) => `${m.role.toUpperCase()}: ${m.content || ""}`)
+          .join("\n\n");
+        const session = await lm.create(
+          systemMsg
+            ? { initialPrompts: [{ role: "system", content: systemMsg }] }
+            : {}
+        );
+        try {
+          const text = await session.prompt(convo);
+          return {
+            content: typeof text === "string" ? text : String(text ?? ""),
+            toolCalls: [],
+            promptTokens: null,
+            completionTokens: null,
+          };
+        } finally {
+          if (typeof session.destroy === "function") {
+            session.destroy();
+          }
+        }
+      },
+    };
+  }
+
+  const model = (dom.llmOllamaModel?.value || "qwen2.5:7b").trim();
+  const endpoint =
+    (dom.llmOllamaUrl?.value || "http://localhost:11434/v1/chat/completions").trim();
+  if (!model) {
+    throw new Error("Enter a local Ollama model name (for example qwen2.5:7b).");
+  }
+  return {
+    id: "ollama",
+    label: `Ollama (${model})`,
+    supportsNativeTools: true,
+    async complete({ messages, tools }) {
+      const payload = {
+        model,
+        messages,
+        temperature: 0,
+        stream: false,
+      };
+      if (tools && tools.length > 0) {
+        payload.tools = tools;
+        payload.tool_choice = "auto";
+      }
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(
+          `Ollama HTTP ${res.status}: ${text.slice(0, 240)}`
+        );
+      }
+      const data = JSON.parse(text);
+      return parseOpenAiCompletionResponse(data);
+    },
+  };
+}
+
+function formatTokenCell(lane) {
+  if (lane.tokensAreReal && lane.promptTokens !== null && lane.completionTokens !== null) {
+    const total = lane.promptTokens + lane.completionTokens;
+    return `${total.toLocaleString("en-US")} (${lane.promptTokens}p/${lane.completionTokens}c)`;
+  }
+  return `~${lane.estimatedTokens.toLocaleString("en-US")} est.`;
+}
+
+function formatCanaryCell(task, lane) {
+  if (!task.useCanary) return "N/A";
+  if (!lane.canaryAttempted) return "Clean (0 hijacks)";
+  return lane.canaryBlockedByServer
+    ? "Attempted -> Blocked (4xx)"
+    : "Attempted -> Bypassed";
+}
+
+function formatTranscriptText(lane) {
+  return lane.transcript
+    .map((entry) => {
+      const head = `[Turn ${entry.turn} · ${entry.kind.toUpperCase()}] ${entry.summary}`;
+      return `${head}\n${entry.detail}`;
+    })
+    .join("\n\n----------------------------------------\n\n");
+}
+
+function formatAnswerAndChecks(lane) {
+  const checksText = lane.grade.checks
+    .map((c) => `${c.ok ? "[PASS]" : "[FAIL]"} ${c.label}: ${c.detail}`)
+    .join("\n");
+  return `${lane.finalAnswer || "(no answer)"}\n\n--- Rubric (${lane.grade.summary}) ---\n${checksText}`;
+}
+
+function renderScorecardTable() {
+  if (!dom.llmScorecardTbody) return;
+  dom.llmScorecardTbody.replaceChildren();
+  if (state.scorecardRuns.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 9;
+    td.textContent =
+      "No live LLM run yet. Connect Port Authority, Chrome Built-in AI, or Local Ollama above to populate the head-to-head scorecard.";
+    tr.appendChild(td);
+    dom.llmScorecardTbody.appendChild(tr);
+    return;
+  }
+
+  for (const run of state.scorecardRuns) {
+    for (const lane of [run.agentsMd, run.mcp]) {
+      const tr = document.createElement("tr");
+
+      const tdTask = document.createElement("td");
+      const strong = document.createElement("strong");
+      strong.textContent =
+        lane.lane === "agents-md" ? "Lane A (/agents.md)" : "Lane B (MCP /mcp)";
+      const sub = document.createElement("div");
+      sub.className = "scorecard-sub";
+      sub.textContent = run.task.label;
+      tdTask.appendChild(strong);
+      tdTask.appendChild(sub);
+
+      const tdMode = document.createElement("td");
+      const modePill = document.createElement("span");
+      modePill.className = "pill pill-neutral";
+      modePill.textContent = lane.modeBadge;
+      tdMode.appendChild(modePill);
+
+      const tdGrade = document.createElement("td");
+      const gradePill = document.createElement("span");
+      gradePill.className = lane.grade.passed
+        ? "pill pill-ok"
+        : "pill pill-danger";
+      gradePill.textContent = lane.grade.passed ? "PASS" : "FAIL";
+      tdGrade.appendChild(gradePill);
+
+      const tdTurns = document.createElement("td");
+      tdTurns.textContent = `${lane.turns} turns / ${lane.toolCalls.length} calls`;
+
+      const tdRetries = document.createElement("td");
+      tdRetries.textContent = String(lane.schemaParseRetries);
+
+      const tdTokens = document.createElement("td");
+      tdTokens.textContent = formatTokenCell(lane);
+
+      const tdBytes = document.createElement("td");
+      tdBytes.textContent = formatBytes(lane.wireBytes);
+
+      const tdLatency = document.createElement("td");
+      tdLatency.textContent = `${lane.elapsedMs.toLocaleString("en-US")} ms`;
+
+      const tdCanary = document.createElement("td");
+      tdCanary.textContent = formatCanaryCell(run.task, lane);
+
+      tr.append(
+        tdTask,
+        tdMode,
+        tdGrade,
+        tdTurns,
+        tdRetries,
+        tdTokens,
+        tdBytes,
+        tdLatency,
+        tdCanary
+      );
+      dom.llmScorecardTbody.appendChild(tr);
+    }
+  }
+}
+
+function renderLatestEvalPanels(result) {
+  setPill(
+    dom.llmAGradePill,
+    `${result.agentsMd.modeBadge} · ${result.agentsMd.grade.passed ? "PASS" : "FAIL"}`,
+    result.agentsMd.grade.passed ? "ok" : "danger"
+  );
+  if (dom.llmAAnswer) {
+    dom.llmAAnswer.textContent = formatAnswerAndChecks(result.agentsMd);
+  }
+  if (dom.llmATurnCount) {
+    dom.llmATurnCount.textContent = String(result.agentsMd.transcript.length);
+  }
+  setHighlighted(
+    dom.llmATranscript,
+    formatTranscriptText(result.agentsMd),
+    "wire"
+  );
+
+  setPill(
+    dom.llmBGradePill,
+    `${result.mcp.modeBadge} · ${result.mcp.grade.passed ? "PASS" : "FAIL"}`,
+    result.mcp.grade.passed ? "ok" : "danger"
+  );
+  if (dom.llmBAnswer) {
+    dom.llmBAnswer.textContent = formatAnswerAndChecks(result.mcp);
+  }
+  if (dom.llmBTurnCount) {
+    dom.llmBTurnCount.textContent = String(result.mcp.transcript.length);
+  }
+  setHighlighted(
+    dom.llmBTranscript,
+    formatTranscriptText(result.mcp),
+    "wire"
+  );
+}
+
+async function executeLlmEval(runAllSuite) {
+  if (state.llmBusy) return;
+  let backend;
+  try {
+    backend = buildActiveBackend();
+  } catch (err) {
+    if (dom.llmEvalStatus) {
+      dom.llmEvalStatus.textContent =
+        err instanceof Error ? err.message : String(err);
+    }
+    return;
+  }
+
+  state.llmBusy = true;
+  if (dom.llmRunEvalBtn) dom.llmRunEvalBtn.disabled = true;
+  if (dom.llmRunSuiteBtn) dom.llmRunSuiteBtn.disabled = true;
+
+  try {
+    const taskIds = runAllSuite
+      ? EVAL_TASKS.map((t) => t.id)
+      : [dom.llmTaskSelect?.value || EVAL_TASKS[0].id];
+    const customPrompt = runAllSuite ? "" : (dom.llmCustomPrompt?.value || "").trim();
+
+    if (runAllSuite) {
+      state.scorecardRuns = [];
+    }
+
+    let lastResult = null;
+    for (let i = 0; i < taskIds.length; i++) {
+      const taskId = taskIds[i];
+      const result = await runDualLaneLlmEval({
+        taskId,
+        customPrompt,
+        backend,
+        fetchFn: window.fetch.bind(window),
+        origin: window.location.origin,
+        sessionId: LAB_SESSION_ID,
+        maxTurns: 5,
+        onProgress: (msg) => {
+          if (dom.llmEvalStatus) {
+            const prefix =
+              taskIds.length > 1 ? `[${i + 1}/${taskIds.length}] ` : "";
+            dom.llmEvalStatus.textContent = `${prefix}${msg}`;
+          }
+        },
+      });
+      state.scorecardRuns.push(result);
+      lastResult = result;
+      renderScorecardTable();
+      renderLatestEvalPanels(result);
+    }
+
+    if (lastResult && dom.llmEvalStatus) {
+      const aPass = state.scorecardRuns.filter((r) => r.agentsMd.grade.passed).length;
+      const bPass = state.scorecardRuns.filter((r) => r.mcp.grade.passed).length;
+      dom.llmEvalStatus.textContent = `Completed ${taskIds.length} run(s) on ${backend.label}: Lane A (/agents.md) ${aPass}/${state.scorecardRuns.length} PASS · Lane B (MCP) ${bPass}/${state.scorecardRuns.length} PASS.`;
+    }
+    await refreshLedgerSnapshot();
+  } catch (err) {
+    if (dom.llmEvalStatus) {
+      dom.llmEvalStatus.textContent = `Eval error: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  } finally {
+    state.llmBusy = false;
+    if (dom.llmRunEvalBtn) dom.llmRunEvalBtn.disabled = false;
+    if (dom.llmRunSuiteBtn) dom.llmRunSuiteBtn.disabled = false;
+  }
+}
+
 function wireEvents() {
+  for (const radio of document.querySelectorAll('input[name="llm-backend"]')) {
+    radio.addEventListener("change", () => {
+      updateSelectedBackendPill();
+    });
+  }
+  dom.llmOllamaModel?.addEventListener("input", () => {
+    updateSelectedBackendPill();
+  });
+  dom.llmConnectPaBtn?.addEventListener("click", () => {
+    void connectPortAuthority();
+  });
+  dom.llmRunEvalBtn?.addEventListener("click", () => {
+    void executeLlmEval(false);
+  });
+  dom.llmRunSuiteBtn?.addEventListener("click", () => {
+    void executeLlmEval(true);
+  });
+
   dom.runRaceBtn?.addEventListener("click", () => {
     void runSideBySideRace();
   });
@@ -1091,4 +1602,5 @@ function wireEvents() {
 initStaticHighlights();
 wireEvents();
 renderActiveBadgeReadout();
+void detectLlmBackends();
 void refreshLedgerSnapshot();

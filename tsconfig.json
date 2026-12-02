@@ -15,6 +15,7 @@
   "include": [
     "src/**/*.ts",
     "public/lib/syntax-highlight.js",
-    "public/lib/syntax-highlight.d.ts"
+    "public/lib/syntax-highlight.d.ts",
+    "public/lib/llm-eval-runner.js"
   ]
 }
